@@ -117,6 +117,10 @@ label{display:block;font-size:12px;font-weight:600;letter-spacing:.03em;text-tra
 .chip button.nm{color:var(--fg);padding:2px 0}
 .chip button.nm:hover{color:var(--accent);text-decoration:underline}
 
+.bulk .r{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.bulk .r:first-of-type{border-top:0}
+.bulk .r .n{flex:1;min-width:0}
+.bulk .r small{display:block;color:var(--muted)}
 /* dashboard */
 .net{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:baseline;margin-bottom:16px;padding:14px 18px}
 .net b{font:700 26px/1 var(--font-display)}
@@ -285,9 +289,9 @@ details{margin:6px 0 10px;font-size:13px} summary{cursor:pointer;color:var(--acc
     <section id="v-entry" hidden aria-labelledby="entry-h">
       <div class="pagehead"><div><h1 id="entry-h">Data entry</h1><p>Every saved entry updates the dashboard and reports right away.</p></div></div>
       <div class="grid2" id="forms"></div>
-      <div class="card" style="margin-top:16px">
+      <div class="card" style="margin-top:16px" id="txCard">
         <h2>Saved entries</h2>
-        <p class="sub">Edit or delete any entry. Deleted entries can be brought back with Undo.</p>
+        <p class="sub">Find any entry by month, day, date range or search, then edit or delete it. Deleted entries can be brought back with Undo.</p>
         <div class="tools">
           <div class="seg" role="group" aria-label="Entry type">
             <button data-act="txtype" data-t="all" aria-pressed="true">All</button>
@@ -296,6 +300,23 @@ details{margin:6px 0 10px;font-size:13px} summary{cursor:pointer;color:var(--acc
           </div>
           <input type="text" id="txq" placeholder="Search category, place, purpose, person…" aria-label="Search entries" autocomplete="off">
         </div>
+        <div class="tools">
+          <div class="seg" role="group" aria-label="Find by date">
+            <button data-act="txmode" data-t="all" aria-pressed="true">All dates</button>
+            <button data-act="txmode" data-t="month" aria-pressed="false">Month</button>
+            <button data-act="txmode" data-t="day" aria-pressed="false">Day</button>
+            <button data-act="txmode" data-t="range" aria-pressed="false">Range</button>
+          </div>
+        </div>
+        <div id="txDateBox" style="max-width:520px" hidden>
+          <div class="field" id="txMonthW" hidden><label for="txMonth">Month</label><select id="txMonth"></select></div>
+          <div class="field" id="txDayW" hidden><label for="txDay">Date</label><input type="date" id="txDay"></div>
+          <div class="two" id="txRangeW" hidden>
+            <div class="field"><label for="txFrom">From</label><input type="date" id="txFrom"></div>
+            <div class="field"><label for="txTo">To</label><input type="date" id="txTo"></div>
+          </div>
+        </div>
+        <p class="sub" id="txSum" style="margin:0 0 6px"></p>
         <ul class="txs" id="txList"></ul>
         <div id="txMore" style="margin-top:10px"></div>
       </div>
@@ -374,6 +395,19 @@ details{margin:6px 0 10px;font-size:13px} summary{cursor:pointer;color:var(--acc
           <h2>Categories &amp; lists</h2>
           <p class="sub">Rename, add or delete. Past entries are never changed by deleting a list item; renaming a category updates its entries and target too.</p>
           <div class="grid2" id="lists"></div>
+        </div>
+        <div class="card span2 bulk">
+          <h2>Delete old entries</h2>
+          <p class="sub">Delete one month at a time, or all entries at once. You can Undo right after deleting.</p>
+          <div class="tools">
+            <div class="seg" role="group" aria-label="What to delete">
+              <button data-act="bulktype" data-t="both" aria-pressed="true">Expense + Income</button>
+              <button data-act="bulktype" data-t="exp" aria-pressed="false">Expense only</button>
+              <button data-act="bulktype" data-t="inc" aria-pressed="false">Income only</button>
+            </div>
+          </div>
+          <div id="bulkList"></div>
+          <div class="btns"><button class="btn danger" data-act="bulkall" id="bulkAll">Delete ALL entries</button></div>
         </div>
         <div class="card span2">
           <h2>Your data</h2>
@@ -483,10 +517,11 @@ let storageOK=true, corrupt=false;
 function defaults(){return{v:2,theme:null,userName:'',transportCat:'Transport',
   expCats:{Food:['Breakfast','Lunch','Dinner','Snacks','Groceries'],Transport:['Rickshaw','Bus','CNG','Ride share'],Bills:['Electricity','Internet','Gas','Mobile recharge'],Shopping:['Clothes','Household'],Health:['Medicine','Doctor'],Education:[],Rent:[],Others:[]},
   incCats:{Salary:[],Business:[],Freelance:[],Gift:[],Others:[]},
-  locations:[],stakeholders:[],expenses:[],income:[],targets:{},sampleAdds:null};}
+  locations:[],stakeholders:[],expenses:[],income:[],targets:{},sampleAdds:null,deleted:{}};}
 function migrate(o){
   if(!o.v||o.v<2){const t={};Object.keys(o.targets||{}).forEach(k=>{t[k.indexOf(SEP)<0?tk(k,''):k]=o.targets[k]});o.targets=t;o.v=2}
   if(!o.transportCat)o.transportCat='Transport';
+  if(!o.deleted||typeof o.deleted!=='object')o.deleted={};
   return o;
 }
 function load(){
@@ -513,19 +548,30 @@ function showWarn(){
 }
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
-const V={view:'dash',month:today().slice(0,7),tblMode:'cat',txType:'all',txQ:'',txLimit:30,editing:{exp:null,inc:null}};
+const V={view:'dash',month:today().slice(0,7),tblMode:'cat',txType:'all',txQ:'',txLimit:30,txMode:'all',txMonth:today().slice(0,7),txDay:today(),txFrom:'',txTo:'',bulkType:'both',editing:{exp:null,inc:null}};
 const cats=p=>p==='exp'?S.expCats:S.incCats;
 const rows=p=>p==='exp'?S.expenses:S.income;
 const pName=p=>p==='exp'?'expense':'income';
 
-function commit(){persist();renderCurrent();cloudDirty()}
+/* Deleted entries are remembered ("tombstones") so a Google Drive sync can never bring them back. */
+const idsOf=()=>new Set(S.expenses.concat(S.income).map(r=>r.id));
+let known=idsOf();
+function trackChanges(){
+  const now=Date.now(),cur=idsOf();
+  if(!S.deleted||typeof S.deleted!=='object')S.deleted={};
+  S.expenses.concat(S.income).forEach(r=>{if(!known.has(r.id)){r.upd=now;delete S.deleted[r.id]}});
+  known.forEach(id=>{if(!cur.has(id))S.deleted[id]=now});
+  const old=now-400*864e5;Object.keys(S.deleted).forEach(k=>{if(S.deleted[k]<old)delete S.deleted[k]});
+  known=cur;
+}
+function commit(){trackChanges();persist();renderCurrent();cloudDirty()}
 
 /* ---------- Google sign-in + Drive sync (data lives in your own Drive, hidden app folder) ---------- */
 const CK=KEY+'_cloud',GFILE='money-management-data.json';
 const GSCOPE='openid email profile https://www.googleapis.com/auth/drive.appdata';
 let CL=(()=>{try{return JSON.parse(localStorage.getItem(CK))||{}}catch(_){return{}}})();
 const saveCL=()=>{try{localStorage.setItem(CK,JSON.stringify(CL))}catch(_){}};
-let gTok=null,gExp=0,gPush=null,gBusy=false;
+let gTok=null,gExp=0,gPush=null,gBusy=false,gAgain=false;
 const gValid=()=>!!gTok&&Date.now()<gExp;
 const gWeb=()=>/^https?:$/.test(location.protocol);
 function gStat(msg,bad){const e=$('#gStat');if(!e)return;e.textContent=msg;e.style.color=bad?'var(--exp)':'var(--muted)'}
@@ -574,43 +620,56 @@ async function gFind(){
   const j=await r.json();return j.files&&j.files[0]||null;
 }
 async function gPull(id){return (await gApi('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media')).json()}
-async function gPushNow(id){
-  const stamp=S.savedAt,data=JSON.stringify(S),b='mmb'+Date.now();
+async function gPushNow(id,obj){
+  obj=obj||S;
+  const stamp=obj.savedAt,data=JSON.stringify(obj),b='mmb'+Date.now();
   const meta=id?{name:GFILE}:{name:GFILE,parents:['appDataFolder']};
   const body='--'+b+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(meta)+'\r\n--'+b+'\r\nContent-Type: application/json\r\n\r\n'+data+'\r\n--'+b+'--';
   await gApi('https://www.googleapis.com/upload/drive/v3/files'+(id?'/'+id:'')+'?uploadType=multipart',{method:id?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+b},body});
   CL.last=stamp;CL.lastTime=Date.now();saveCL();
 }
-function gApply(c){
-  S=migrate(Object.assign(defaults(),c));persist(true);renderCurrent();
+function gApply(m){
+  S=migrate(Object.assign(defaults(),m));known=idsOf();persist(true);renderCurrent();
   CL.last=S.savedAt||Date.now();CL.lastTime=Date.now();saveCL();
 }
+/* Merge two copies entry by entry: nothing is lost, and anything deleted on either side stays deleted. */
+const stable=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((a,x)=>(a[x]=v[x],a),{}):v);
+const sigOf=o=>{const c=Object.assign({},o);delete c.savedAt;['expenses','income'].forEach(k=>{c[k]=(o[k]||[]).slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)});return stable(c)};
+function mergeData(a,b){
+  const newer=(a.savedAt||0)>=(b.savedAt||0)?a:b;
+  const out=JSON.parse(JSON.stringify(newer));
+  const tomb={};
+  [b.deleted,a.deleted].forEach(d=>Object.keys(d||{}).forEach(id=>{if(!(id in tomb)||d[id]>tomb[id])tomb[id]=d[id]}));
+  ['expenses','income'].forEach(k=>{
+    const m=new Map();
+    (b[k]||[]).concat(a[k]||[]).forEach(r=>{const o=m.get(r.id);if(!o||(r.upd||0)>=(o.upd||0))m.set(r.id,JSON.parse(JSON.stringify(r)))});
+    out[k]=[...m.values()].filter(r=>!(r.id in tomb&&tomb[r.id]>=(r.upd||0)));
+  });
+  out.deleted=tomb;
+  return out;
+}
 async function cloudSync(interactive){
-  if(gBusy)return;gBusy=true;
+  if(gBusy){gAgain=true;return}gBusy=true;
   try{
     await gToken(interactive);
     if(interactive&&!CL.email){try{const u=await (await gApi('https://www.googleapis.com/oauth2/v3/userinfo')).json();CL.email=u.email||'';}catch(_){}}
     CL.linked=true;saveCL();cloudUI();gStat('Syncing…');
-    const f=await gFind(),n=S.expenses.length+S.income.length;
-    if(!f){await gPushNow(null);}
+    const f=await gFind();
+    if(!f){await gPushNow(null)}
     else{
-      const c=await gPull(f.id),last=CL.last||0;
-      const lc=last===0?n>0:(S.savedAt||0)>last,cc=last===0?true:(c.savedAt||0)>last;
-      const cn=(c.expenses||[]).length+(c.income||[]).length;
-      if(!n&&cn||(cc&&!lc)){const snap=JSON.stringify(S);gApply(c);toast('Data loaded from Google Drive',()=>{S=JSON.parse(snap);commit()})}
-      else if(lc&&!cc){await gPushNow(f.id)}
-      else if(lc&&cc){
-        if(await confirmBox('Two different copies found','Google Drive has '+cn+' entries (saved '+new Date(c.savedAt||Date.now()).toLocaleString()+'). This device has '+n+' entries. Replace this device with the Drive copy? You can Undo right after.','Use Drive copy')){
-          const snap=JSON.stringify(S);gApply(c);toast('Data loaded from Google Drive',()=>{S=JSON.parse(snap);commit()});
-        }else if(await confirmBox('Overwrite the Drive copy?','The Drive copy will be replaced by this device\'s data ('+n+' entries).','Overwrite Drive')){await gPushNow(f.id)}
-        else{gStat('Not synced. Nothing was changed.');return}
-      }
+      const c=migrate(Object.assign(defaults(),await gPull(f.id)));
+      const m=mergeData(S,c),sm=sigOf(m);
+      const localChanged=sm!==sigOf(S),cloudChanged=sm!==sigOf(c);
+      m.savedAt=Math.max(S.savedAt||0,c.savedAt||0);
+      if(localChanged){gApply(m);toast('Synced with Google Drive')}
+      if(cloudChanged)await gPushNow(f.id,m);
+      else{CL.last=m.savedAt;CL.lastTime=Date.now();saveCL()}
     }
     gStat('Synced '+new Date().toLocaleString()+'. Changes upload automatically.');
   }catch(e){
     if(e.message==='needsauth'){gStat('Changes are saved on this device. Tap Reconnect Google to sync.')}
     else gStat(e.message||'Sync failed. Your data on this device is safe.',true);
-  }finally{gBusy=false;cloudUI()}
+  }finally{gBusy=false;cloudUI();if(gAgain){gAgain=false;setTimeout(()=>cloudSync(false),500)}}
 }
 function cloudDirty(){
   if(!CL.linked)return;clearTimeout(gPush);
@@ -855,7 +914,7 @@ function saveEntry(p){
   const date=g(p,'date').value;if(!date)return setErr(p,'Pick a date.','date');
   setErr(p,'');
   const pend=g(p,'stake').value.trim();if(pend)pend.split(',').forEach(x=>addStake(p,x));
-  const rec={id:V.editing[p]||uid(),amount:Math.round(amount*100)/100,cat,sub:g(p,'sub').value,date,time:g(p,'time').value||nowT(),loc:g(p,'loc').value.trim(),purpose:g(p,'purpose').value.trim(),stake:[...form[p].stake]};
+  const rec={id:V.editing[p]||uid(),amount:Math.round(amount*100)/100,cat,sub:g(p,'sub').value,date,time:g(p,'time').value||nowT(),loc:g(p,'loc').value.trim(),purpose:g(p,'purpose').value.trim(),stake:[...form[p].stake],upd:Date.now()};
   if(p==='exp'&&form.exp.mode){
     const tr=form.exp.mode==='tr';
     const its=form.exp.items.filter(r=>tr?(r.medium.trim()||num(r.price)>0):(r.name.trim()||num(r.price)>0)).map(r=>{
@@ -877,7 +936,7 @@ function saveEntry(p){
   let msg=(wasEdit?'Updated ':'Saved ')+pName(p)+' of '+fmt(rec.amount);
   if(p==='exp'){const A=monthActuals(date.slice(0,7));[...new Set([tk(cat,rec.sub),tk(cat,'')])].forEach(k=>{if(S.targets[k]&&A[k]>S.targets[k])msg+='. '+tkLabel(k)+' is over target ('+Math.round(A[k]/S.targets[k]*100)+'%)'})}
   toast(msg);
-  g(p,'amount').focus();
+  if(wasEdit){setTimeout(()=>{const c=$('#txCard');c&&c.scrollIntoView({behavior:'smooth',block:'start'})},60)}else g(p,'amount').focus();
 }
 function startEdit(p,id){
   const r=rows(p).find(x=>x.id===id);if(!r)return;
@@ -924,7 +983,7 @@ async function renameCat(p,old){
   withUndo('Category renamed',()=>{
     const o={};Object.keys(cats(p)).forEach(k=>o[k===old?n:k]=cats(p)[k]);
     if(p==='exp')S.expCats=o;else S.incCats=o;
-    rows(p).forEach(r=>{if(r.cat===old)r.cat=n});
+    rows(p).forEach(r=>{if(r.cat===old){r.cat=n;r.upd=Date.now()}});
     if(p==='exp'){const t={};Object.keys(S.targets).forEach(k=>{const[c,s]=tkSplit(k);t[c===old?tk(n,s):k]=S.targets[k]});S.targets=t;if(S.transportCat&&lc(S.transportCat)===lc(old))S.transportCat=n}
   });
 }
@@ -936,7 +995,7 @@ async function delCat(p,name){
 async function renSub(p,cat,old){
   const n=await dialog({title:'Rename subcategory',input:old,ok:'Rename',validate:v=>!v?'Please type a name.':nameExists(cats(p)[cat],v,old)?'This name is already used.':''});
   if(!n||n===old)return;
-  withUndo('Subcategory renamed',()=>{cats(p)[cat]=cats(p)[cat].map(x=>x===old?n:x);rows(p).forEach(r=>{if(r.cat===cat&&r.sub===old)r.sub=n});if(p==='exp'&&(tk(cat,old) in S.targets)){S.targets[tk(cat,n)]=S.targets[tk(cat,old)];delete S.targets[tk(cat,old)]}});
+  withUndo('Subcategory renamed',()=>{cats(p)[cat]=cats(p)[cat].map(x=>x===old?n:x);rows(p).forEach(r=>{if(r.cat===cat&&r.sub===old){r.sub=n;r.upd=Date.now()}});if(p==='exp'&&(tk(cat,old) in S.targets)){S.targets[tk(cat,n)]=S.targets[tk(cat,old)];delete S.targets[tk(cat,old)]}});
 }
 async function delSub(p,cat,name){
   if(!await confirmBox('Delete subcategory "'+name+'"?','Saved entries keep the name.','Delete'))return;
@@ -949,15 +1008,63 @@ async function delEntry(p,id){
   withUndo('Entry deleted',()=>{const a=rows(p),i=a.findIndex(x=>x.id===id);a.splice(i,1)});
 }
 
-/* ---------- transactions list ---------- */
+/* ---------- bulk delete (month wise / all) ---------- */
+function renderBulk(){
+  const t=V.bulkType,mo={};
+  const slot=k=>mo[k]||(mo[k]={ne:0,ni:0,te:0,ti:0});
+  S.expenses.forEach(r=>{const m=slot(r.date.slice(0,7));m.ne++;m.te+=r.amount});
+  S.income.forEach(r=>{const m=slot(r.date.slice(0,7));m.ni++;m.ti+=r.amount});
+  const keys=Object.keys(mo).filter(k=>t==='exp'?mo[k].ne:t==='inc'?mo[k].ni:true).sort().reverse();
+  $$('[data-act=bulktype]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.t===t)));
+  $('#bulkList').innerHTML=keys.length?keys.map(k=>{
+    const m=mo[k],parts=[];
+    if(t!=='inc')parts.push(m.ne+' expense · '+fmt(m.te));
+    if(t!=='exp')parts.push(m.ni+' income · '+fmt(m.ti));
+    return `<div class="r"><div class="n"><b>${esc(monthLabel(k))}</b><small>${esc(parts.join(' · '))}</small></div><button class="btn danger sm" data-act="bulkmonth" data-m="${esc(k)}">Delete</button></div>`;
+  }).join(''):'<div class="empty">No entries to delete.</div>';
+  $('#bulkAll').hidden=!keys.length;
+}
+async function bulkDelete(ym){
+  const t=V.bulkType,hit=r=>!ym||r.date.startsWith(ym);
+  const ne=t!=='inc'?S.expenses.filter(hit).length:0,ni=t!=='exp'?S.income.filter(hit).length:0;
+  if(!ne&&!ni){toast('Nothing to delete');return}
+  const what=[ne?ne+' expense':'',ni?ni+' income':''].filter(Boolean).join(' and ')+' entr'+(ne+ni===1?'y':'ies');
+  let ok;
+  if(ym)ok=await confirmBox('Delete '+monthLabel(ym)+'?',what+' of '+monthLabel(ym)+' will be deleted. You can Undo right after.','Delete');
+  else ok=(await dialog({title:'Delete ALL entries?',msg:what+' will be deleted. Type DELETE to confirm. You can Undo right after.',input:'',ok:'Delete all',danger:true,validate:v=>v.toUpperCase()==='DELETE'?'':'Type DELETE to confirm.'}))!==null;
+  if(!ok)return;
+  withUndo(ym?monthLabel(ym)+' entries deleted':'All entries deleted',()=>{
+    if(t!=='inc')S.expenses=S.expenses.filter(r=>!hit(r));
+    if(t!=='exp')S.income=S.income.filter(r=>!hit(r));
+  });
+  ['exp','inc'].forEach(p=>{if(V.editing[p]&&!rows(p).some(r=>r.id===V.editing[p]))cancelEdit(p)});
+}
+
+/* ---------- transactions list (find by month / day / range / search) ---------- */
 function renderTx(){
-  const q=lc(V.txQ);
+  const q=lc(V.txQ),md=V.txMode;
+  $$('[data-act=txmode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.t===md)));
+  $('#txDateBox').hidden=md==='all';
+  $('#txMonthW').hidden=md!=='month';$('#txDayW').hidden=md!=='day';$('#txRangeW').hidden=md!=='range';
+  if(md==='month'){
+    const cnt={};S.expenses.concat(S.income).forEach(r=>{const k=r.date.slice(0,7);cnt[k]=(cnt[k]||0)+1});
+    const ms=[...new Set(Object.keys(cnt).concat(V.txMonth))].sort().reverse();
+    $('#txMonth').innerHTML=ms.map(m=>'<option value="'+esc(m)+'">'+esc(monthLabel(m))+' ('+(cnt[m]||0)+')</option>').join('');
+    $('#txMonth').value=V.txMonth;
+  }
+  if(md==='day')$('#txDay').value=V.txDay;
+  if(md==='range'){$('#txFrom').value=V.txFrom;$('#txTo').value=V.txTo}
+  const inDate=r=>md==='month'?r.date.startsWith(V.txMonth):md==='day'?(!V.txDay||r.date===V.txDay):md==='range'?((!V.txFrom||r.date>=V.txFrom)&&(!V.txTo||r.date<=V.txTo)):true;
   let list=[];
   if(V.txType!=='inc')S.expenses.forEach(r=>list.push({p:'exp',r}));
   if(V.txType!=='exp')S.income.forEach(r=>list.push({p:'inc',r}));
+  list=list.filter(({r})=>inDate(r));
   if(q)list=list.filter(({r})=>lc([r.cat,r.sub,r.loc,r.purpose,(r.stake||[]).join(' '),r.date,r.amount].join(' ')).includes(q));
   list.sort((a,b)=>(b.r.date+(b.r.time||'')).localeCompare(a.r.date+(a.r.time||'')));
-  const total=list.length;list=list.slice(0,V.txLimit);
+  const total=list.length;
+  const te=sum(list.filter(x=>x.p==='exp').map(x=>x.r)),ti=sum(list.filter(x=>x.p==='inc').map(x=>x.r));
+  $('#txSum').textContent=total?total+' entr'+(total===1?'y':'ies')+(V.txType!=='inc'?' · Expense '+fmt(te):'')+(V.txType!=='exp'?' · Income '+fmt(ti):''):'';
+  list=list.slice(0,V.txLimit);
   $('#txList').innerHTML=list.length?list.map(({p,r})=>{
     const ex=[];
     if(r.from||r.to)ex.push((r.from||'?')+' → '+(r.to||'?')+(r.trip?' ('+r.trip+')':''));
@@ -966,7 +1073,7 @@ function renderTx(){
     return `<li class="tx"><div class="m"><b>${esc(r.cat)}${r.sub?' › '+esc(r.sub):''}</b> <span class="tag ${p}">${p==='exp'?'Expense':'Income'}</span><div class="meta">${meta}${r.sample?' · sample':''}</div></div>
     <div class="amt num ${p==='exp'?'neg':'pos'}">${p==='exp'?'−':'+'} ${fmt(r.amount)}</div>
     <div class="act"><button class="btn icon" data-act="edit" data-p="${p}" data-id="${r.id}" aria-label="Edit entry" title="Edit">${IC.edit}</button><button class="btn icon" data-act="delentry" data-p="${p}" data-id="${r.id}" aria-label="Delete entry" title="Delete">${IC.del}</button></div></li>`;
-  }).join(''):'<li class="empty">'+(q?'No entries match your search.':'No entries yet. Add your first one above.')+'</li>';
+  }).join(''):'<li class="empty">'+((q||md!=='all')?'No entries found for this search / date.':'No entries yet. Add your first one above.')+'</li>';
   $('#txMore').innerHTML=total>V.txLimit?'<button class="btn" data-act="txmore">Show more ('+(total-V.txLimit)+' left)</button>':'';
 }
 
@@ -1121,6 +1228,7 @@ function renderSettings(){
   <h3 style="font-size:15px;margin:22px 0 6px">Locations</h3>${chipList(S.locations,'dellocset')}
   <h3 style="font-size:15px;margin:18px 0 6px">Stakeholders</h3>${chipList(S.stakeholders,'delstakeset')}</div>`;
   $('#rmSample').hidden=!(S.sampleAdds||allRows().some(r=>r.sample));
+  renderBulk();
   $('#storeNote').textContent=storageOK?'Everything is saved on this device automatically, so closing the app keeps your data. A backup file is a good extra copy.':'Saving is blocked in this browser. Download a backup before you close the page.';
   renderDayWise();
 }
@@ -1451,6 +1559,10 @@ document.addEventListener('click',async e=>{
     case'delentry':delEntry(p,d.id);break;
     case'txtype':V.txType=d.t;V.txLimit=30;$$('[data-act=txtype]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));renderTx();break;
     case'txmore':V.txLimit+=30;renderTx();break;
+    case'txmode':V.txMode=d.t;V.txLimit=30;renderTx();break;
+    case'bulktype':V.bulkType=d.t;renderBulk();break;
+    case'bulkmonth':bulkDelete(d.m);break;
+    case'bulkall':bulkDelete(null);break;
     case'trip':form.exp.trip.type=d.v;$$('[data-act=trip]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===d.v)));updateTotals();syncAmount();break;
     case'addrow':form.exp.items.push(newRow(form.exp.mode));renderExtra();{const rs=$$('#exp-extra .irow');const l=rs[rs.length-1];const f=l&&l.querySelector('input');f&&f.focus()}break;
     case'delrow':form.exp.items.splice(+d.i,1);renderExtra();break;
@@ -1488,6 +1600,7 @@ $('#file').addEventListener('change',e=>{
   r.readAsText(f);
 });
 $('#txq').addEventListener('input',e=>{V.txQ=e.target.value;V.txLimit=30;renderTx()});
+[['txMonth','txMonth'],['txDay','txDay'],['txFrom','txFrom'],['txTo','txTo']].forEach(([id,k])=>$('#'+id).addEventListener('change',e=>{V[k]=e.target.value;V.txLimit=30;renderTx()}));
 let rz;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(V.view==='dash')drawDash();else if(V.view==='set')renderDayWise()},120)});
 
 initForms();initSettings();applyTheme();showView('dash');
